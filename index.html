@@ -5237,7 +5237,8 @@ var NET={peer:null,conn:null,code:null,started:false,fillAI:true,roomSize:2,game
  lastSyncAt:0,lastJoinCode:null,joinStartedAt:0,hostRegStartedAt:0,hostRegTimer:null,
  lastBrokerTry:0,stateSeq:0,lastStateSeq:0,lastSnapSig:{},lastLobbySig:null,
  seenIntents:{},intentSeq:0,socialTimers:{},socialAt:{},
- relayClients:[],relayRole:null,relayCode:null,relaySeq:0,relaySeen:{},relayConn:null,relayJoinSeq:0,relayHelloAt:0};
+ relayClients:[],relayRole:null,relayCode:null,relaySeq:0,relaySeen:{},relayConn:null,relayJoinSeq:0,relayHelloAt:0,
+ prewarmClients:[],prewarmTimer:null,prePeer:null,prePeerOpen:false};
 function ssGet(k){try{return sessionStorage.getItem(k);}catch(e){return null;}}
 function ssSet(k,v){try{if(v==null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,v);}catch(e){}}
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
@@ -5357,7 +5358,7 @@ function mqttStr(str){
  return [bytes.length>>8,bytes.length&255].concat(Array.from(bytes));
 }
 function mqttClient(url,subTopic,onMsg,onState){
- var c={url:url,ws:null,connected:false,dead:false,buf:[],pid:0,queue:[],retry:0,timers:[]};
+ var c={url:url,ws:null,connected:false,subscribed:false,subTopic:subTopic||null,dead:false,buf:[],pid:0,queue:[],retry:0,timers:[]};
  function later(fn,ms){var id=setTimeout(fn,ms);c.timers.push(id);return id;}
  function sendRaw(bytes){
   if(c.ws&&c.ws.readyState===1){try{c.ws.send(bytes);return true;}catch(e){}}
@@ -5376,6 +5377,13 @@ function mqttClient(url,subTopic,onMsg,onState){
   c.queue.push({topic:topic,payload:payload});
   return false;
  };
+ c.subscribe=function(topic){
+  c.subTopic=topic;c.subscribed=false;
+  if(c.connected&&topic){
+   c.pid=(c.pid%60000)+1;
+   sendRaw(mqttPacket(0x82,[c.pid>>8,c.pid&255].concat(mqttStr(topic),[1])));
+  }
+ };
  function flushQueue(){
   var q=c.queue;c.queue=[];
   q.forEach(function(m){publishNow(m.topic,m.payload);});
@@ -5384,13 +5392,13 @@ function mqttClient(url,subTopic,onMsg,onState){
   if(type===2){ /* CONNACK */
    if(body.length>=2&&body[1]===0){
     c.connected=true;c.retry=0;
-    c.pid=(c.pid%60000)+1;
-    sendRaw(mqttPacket(0x82,[c.pid>>8,c.pid&255].concat(mqttStr(subTopic),[1])));
+    if(c.subTopic)c.subscribe(c.subTopic);
     flushQueue();onState();
    }else if(c.ws)try{c.ws.close();}catch(e){}
   }else if(type===3){ /* PUBLISH */
    if(body.length<2)return;
    var tl=(body[0]<<8)|body[1],off=2+tl;
+   var topic=new TextDecoder().decode(new Uint8Array(body.slice(2,off)));
    var qos=(body._flags>>1)&3;
    if(qos>0){
     if(body.length<off+2)return;
@@ -5398,9 +5406,11 @@ function mqttClient(url,subTopic,onMsg,onState){
     sendRaw(mqttPacket(0x40,[pid>>8,pid&255])); /* PUBACK */
    }
    var payload=new TextDecoder().decode(new Uint8Array(body.slice(off)));
-   onMsg(payload);
+   onMsg(payload,topic);
+  }else if(type===9){ /* SUBACK: subscription live on this broker */
+   c.subscribed=true;onState();
   }
-  /* PUBACK/SUBACK/PINGRESP need no action */
+  /* PUBACK/PINGRESP need no action */
  }
  function feed(bytes){
   c.buf=c.buf.concat(Array.from(bytes));
@@ -5427,7 +5437,7 @@ function mqttClient(url,subTopic,onMsg,onState){
   var opened=false;
   var watchdog=later(function(){
    if(!opened&&!c.dead){try{ws.close();}catch(e){}}
-  },9000);
+  },6000);
   ws.onopen=function(){
    opened=true;clearTimeout(watchdog);
    var cid="paw-"+Math.random().toString(36).slice(2,12);
@@ -5439,7 +5449,7 @@ function mqttClient(url,subTopic,onMsg,onState){
    else if(e.data&&e.data.arrayBuffer)e.data.arrayBuffer().then(function(b){feed(new Uint8Array(b));});
   };
   ws.onclose=function(){
-   var was=c.connected;c.connected=false;c.buf=[];
+   var was=c.connected;c.connected=false;c.subscribed=false;c.buf=[];
    if(c.ws===ws)c.ws=null;
    if(was)onState();
    schedule();
@@ -5449,7 +5459,7 @@ function mqttClient(url,subTopic,onMsg,onState){
  function schedule(){
   if(c.dead)return;
   c.retry++;
-  var delay=Math.min(30000,2000*Math.pow(1.8,Math.min(c.retry,6)))+Math.random()*800;
+  var delay=Math.min(15000,600*Math.pow(1.7,Math.min(c.retry-1,7)))+Math.random()*400;
   later(connect,delay);
  }
  /* keepalive ping well inside the 30s broker timeout */
@@ -5471,8 +5481,44 @@ function mqttClient(url,subTopic,onMsg,onState){
 function relayAnyConnected(){
  return NET.relayClients.some(function(c){return c.connected;});
 }
+function relaySubscribedAny(){
+ return NET.relayClients.some(function(c){return c.connected&&c.subscribed;});
+}
 function hostIsOnline(){
- return NET.peerState==="online"||relayAnyConnected();
+ return NET.peerState==="online"||relaySubscribedAny();
+}
+/* Pre-warm: opening Online Friends connects all relay brokers and the
+   PeerJS broker in the background, so Create/Join tap only has to
+   subscribe + say hello instead of DNS/TLS/WebSocket handshakes.
+   Adopted by startRelay/joinViaPeer; expires if unused. */
+function prewarmOnline(){
+ if(MODE==="host"||MODE==="guest"||NET.joining)return;
+ clearTimeout(NET.prewarmTimer);
+ NET.prewarmTimer=setTimeout(closePrewarm,120000);
+ if(!NET.prewarmClients.length)
+  NET.prewarmClients=relayBrokers().map(function(url){
+   return mqttClient(url,null,relayOnMsg,relayOnState);
+  });
+ if(!NET.prePeer&&typeof Peer!=="undefined"&&navigator.onLine!==false){
+  try{
+   var pp=new Peer(PEER_OPTS);NET.prePeer=pp;NET.prePeerOpen=false;
+   pp.on("open",function(){if(NET.prePeer===pp)NET.prePeerOpen=true;});
+   pp.on("disconnected",function(){
+    if(NET.prePeer===pp){NET.prePeerOpen=false;try{pp.reconnect();}catch(e){}}
+   });
+   pp.on("error",function(){
+    if(NET.prePeer===pp){NET.prePeer=null;NET.prePeerOpen=false;
+     try{pp.destroy();}catch(e){}}
+   });
+  }catch(e){NET.prePeer=null;}
+ }
+}
+function closePrewarm(){
+ clearTimeout(NET.prewarmTimer);NET.prewarmTimer=null;
+ NET.prewarmClients.forEach(function(c){c.close();});
+ NET.prewarmClients=[];
+ if(NET.prePeer){try{NET.prePeer.destroy();}catch(e){}NET.prePeer=null;}
+ NET.prePeerOpen=false;
 }
 function relayDedupe(mid){
  if(!mid)return false;
@@ -5510,7 +5556,12 @@ function makeRelayGuestConn(){
  Object.defineProperty(conn,"open",{get:function(){return relayAnyConnected();}});
  return conn;
 }
-function relayOnMsg(payloadStr){
+function relayOnMsg(payloadStr,topic){
+ if(topic&&NET.relayRole){
+  var want=NET.relayRole==="host"?relayTopic(NET.relayCode,"to-host")
+   :relayTopic(NET.relayCode,"to-guest",TAB_ID);
+  if(topic!==want)return; /* stale subscription from a pre-warm/old room */
+ }
  var env;try{env=JSON.parse(payloadStr);}catch(e){return;}
  if(!env||!env.payload||relayDedupe(env.mid))return;
  var data=env.payload;
@@ -5548,9 +5599,16 @@ function startRelay(role,code){
  if(role==="guest"&&!NET.relayConn)NET.relayConn=makeRelayGuestConn();
  var sub=role==="host"?relayTopic(code,"to-host")
   :relayTopic(code,"to-guest",TAB_ID);
- NET.relayClients=relayBrokers().map(function(url){
-  return mqttClient(url,sub,relayOnMsg,relayOnState);
- });
+ if(NET.prewarmClients.length){
+  /* adopt the pre-warmed broker connections: subscribe is one packet */
+  NET.relayClients=NET.prewarmClients;NET.prewarmClients=[];
+  clearTimeout(NET.prewarmTimer);NET.prewarmTimer=null;
+  NET.relayClients.forEach(function(c){c.subscribe(sub);});
+ }else{
+  NET.relayClients=relayBrokers().map(function(url){
+   return mqttClient(url,sub,relayOnMsg,relayOnState);
+  });
+ }
 }
 function closeRelay(){
  NET.relayClients.forEach(function(c){c.close();});
@@ -5558,7 +5616,7 @@ function closeRelay(){
 }
 function relayHello(){
  if(!NET.joining||!relayAnyConnected())return;
- if(Date.now()-NET.relayHelloAt<700)return;
+ if(Date.now()-NET.relayHelloAt<350)return;
  NET.relayHelloAt=Date.now();
  relaySendToHost({t:"hello",name:NET.myName,kind:NET.myKind,tabId:TAB_ID});
 }
@@ -5566,10 +5624,9 @@ function startGuestRelay(code,seq){
  if(seq!==NET.joinSeq||!NET.joining)return;
  if(NET.relayRole==="guest"&&NET.relayCode===code&&
     NET.relayClients.some(function(c){return !c.dead;})){relayHello();return;}
- if(!NET.rejoining)onlineStatus(t("relayTrying"));
  startRelay("guest",code);
  relayHello();
- [900,2200,4500,9000,16000,26000].forEach(function(ms){
+ [400,900,1600,2600,4500,8000,14000,24000].forEach(function(ms){
   NET.joinTimers.push(setTimeout(function(){
    if(seq===NET.joinSeq&&NET.joining)relayHello();
   },ms));
@@ -6321,7 +6378,7 @@ function registerHostPeer(code,attempt,retry){
   clearTimeout(NET.hostRegTimer);
   NET.hostRegTimer=setTimeout(function(){
    if(MODE==="host"&&NET.code===code&&!NET.peer)registerHostPeer(code,attempt,retry);
-  },4000);
+  },2000);
   return;
  }
  var peer;
@@ -6337,7 +6394,7 @@ function registerHostPeer(code,attempt,retry){
   if(NET.peer===peer)NET.peer=null;
   /* slow network: never give up and silently stay local-only —
      back off (cap 15s) and register again until it connects */
-  var delay=Math.min(15000,1500*Math.pow(2,Math.min(retry,4)))+Math.random()*700;
+  var delay=Math.min(10000,700*Math.pow(1.8,Math.min(retry,5)))+Math.random()*400;
   clearTimeout(NET.hostRegTimer);
   NET.hostRegTimer=setTimeout(function(){
    if(MODE==="host"&&NET.code===code&&!NET.peer)
@@ -6349,7 +6406,7 @@ function registerHostPeer(code,attempt,retry){
  clearTimeout(NET.hostRegTimer);
  NET.hostRegTimer=setTimeout(function(){
   if(!opened&&MODE==="host"&&NET.code===code&&NET.peer===peer)retryLater();
- },14000);
+ },9000);
  peer.on("open",function(){
   opened=true;clearTimeout(NET.hostRegTimer);
   if(MODE!=="host"||NET.code!==code)return;
@@ -6374,7 +6431,7 @@ function registerHostPeer(code,attempt,retry){
    var remoteIn=NET.seats.some(function(p2,i){return i>0&&p2&&p2.human&&p2.connected&&p2.conn&&!p2.conn._local;});
    if(!remoteIn)retryLater();
    else try{peer.reconnect();}catch(e){}
-  },12000);
+  },6000);
  });
  peer.on("error",function(err){
   if(MODE!=="host"||NET.code!==code)return;
@@ -6463,6 +6520,14 @@ function hostHello(conn,data){
    name=(base+" "+suffix).slice(0,14);
   }
   NET.seats[seat]={human:true,name:name,kind:kind,ready:false,connected:true,conn:conn,tabId:tabId,lastSeen:Date.now()};
+ }else if(wasConnected&&NET.seats[seat].conn&&NET.seats[seat].conn.open&&
+    NET.seats[seat].conn!==conn){
+  /* parallel transports racing: first hello owns the seat connection.
+     Answer on that connection only, so the guest adopts it and the
+     losing transport closing cannot mark the seat offline. */
+  try{NET.seats[seat].conn.send({t:"welcome",seat:seat,code:NET.code,
+   name:name,kind:kind,ready:!!NET.seats[seat].ready});}catch(e){}
+  return;
  }else{
   NET.seats[seat].connected=true;
   NET.seats[seat].conn=conn;
@@ -6681,9 +6746,10 @@ function openInviteJoin(code){
  $("onlineOv").className="overlay on";
  renderOnlineSetup();
  onlineStatus("⟳ "+t("joiningRoom",{code:code}));
+ prewarmOnline();
  setTimeout(function(){
   if(MODE!=="guest"&&MODE!=="host")joinRoom(code);
- },350);
+ },50);
 }
 function joinRoom(codeOverride,isRejoin){
  if(NET.joining||NET.creating)return;
@@ -6706,7 +6772,7 @@ function joinRoom(codeOverride,isRejoin){
  NET.joinTimers.forEach(clearTimeout);NET.joinTimers=[];
  /* slow network: say so clearly and keep trying patiently instead
     of failing fast — the code stays in the box either way */
- if(!NET.rejoining)[4000,12000,25000].forEach(function(ms){
+ if(!NET.rejoining)[3000,10000,22000].forEach(function(ms){
   NET.joinTimers.push(setTimeout(function(){
    if(seq===NET.joinSeq&&NET.joining)
     onlineStatus(navigator.onLine===false?t("offlineMsg"):t("slowConnecting"));
@@ -6718,8 +6784,11 @@ function joinRoom(codeOverride,isRejoin){
    failJoin(navigator.onLine===false?"connError":
     (NET.staleRegistry?"hostLeftRoom":"codeNotFound"),seq);
  },NET.rejoining?30000:45000));
- /* Same PC/laptop? The host tab answers on the local channel almost
-    instantly. Only if no tab answers do we go out over the internet. */
+ /* Race every transport in PARALLEL from the tap: same-device tab,
+    PeerJS/WebRTC and the backup MQTT relay all say hello at once;
+    first welcome wins (host seat is keyed by tab id, late duplicate
+    welcomes are ignored, losing transports are closed on adopt).
+    No more waiting ~6s to discover WebRTC cannot open. */
  var localOk=openLocalChan(code);
  if(localOk){
   NET.conn=localGuestConn();
@@ -6730,20 +6799,9 @@ function joinRoom(codeOverride,isRejoin){
   [0,250,700,1500,2400,4000,6500,10000,16000].forEach(function(ms){
    NET.joinTimers.push(setTimeout(hello,ms));
   });
-  var waitMs=roomRegistryFresh(code)?2500:(LS_OK?700:400);
-  NET.joinProbe=setTimeout(function(){
-   NET.joinProbe=null;
-   if(seq===NET.joinSeq&&NET.joining)joinViaPeer(code,seq,0);
-  },waitMs);
- }else{
-  joinViaPeer(code,seq,0);
  }
- /* Direct WebRTC to the host often never opens on carrier NAT/Brave
-    even when the room exists: if no welcome within ~6s (sooner on a
-    rejoin), join over the backup MQTT relay instead. */
- NET.joinTimers.push(setTimeout(function(){
-  if(seq===NET.joinSeq&&NET.joining)startGuestRelay(code,seq);
- },(isRejoin||wasRelay)?1000:6000));
+ startGuestRelay(code,seq);
+ joinViaPeer(code,seq,0);
 }
 function failJoin(msgKey,seq){
  if(seq!=null&&seq!==NET.joinSeq)return;
@@ -6764,6 +6822,7 @@ function failJoin(msgKey,seq){
  NET.joinFailed=true;NET.lastJoinCode=keepCode;
  if(keepCode)$("codeIn").value=keepCode; /* Try Again keeps the code */
  setOnlineBusy();updateNetChip();
+ prewarmOnline(); /* Try Again tap is instant too */
 }
 /* A dropped guest connection (screen lock, network switch, host tab
    asleep) rejoins the same seat automatically instead of ending the
@@ -6781,7 +6840,7 @@ function scheduleRejoinRetry(){
  NET.rejoinTries++;
  /* never give up on a reserved seat: back off to a calm 10s cadence
     and keep trying until back in (or the player chooses Exit) */
- var delays=[500,1200,2500,4000,6000,8000,10000];
+ var delays=[250,600,1200,2200,4000,7000,10000];
  var delay=delays[Math.min(NET.rejoinTries-1,delays.length-1)]+Math.random()*600;
  clearTimeout(NET.rejoinTimer);
  NET.rejoinTimer=setTimeout(function(){
@@ -6802,13 +6861,19 @@ function joinViaPeer(code,seq,tryNo){
   if(!NET.rejoining)onlineStatus(t("offlineMsg"));
   NET.joinTimers.push(setTimeout(function(){
    if(seq===NET.joinSeq&&NET.joining)joinViaPeer(code,seq,tryNo);
-  },3500));
+  },1500));
   return;
  }
- var peer;
- try{peer=new Peer(PEER_OPTS);}catch(e){failJoin("connError",seq);return;}
+ var peer,adopted=false;
+ if(tryNo===0&&NET.prePeer&&!NET.prePeer.destroyed){
+  peer=NET.prePeer;NET.prePeer=null;adopted=true;
+ }else{
+  try{peer=new Peer(PEER_OPTS);}catch(e){
+   if(!NET.relayClients.length)failJoin("connError",seq);return;}
+ }
  NET.peer=peer;
- var settled=false,opened=false;
+ var settled=false,opened=adopted&&NET.prePeerOpen;
+ NET.prePeerOpen=false;
  function fail(msgKey,transient){
   if(settled||seq!==NET.joinSeq||!NET.joining)return;
   settled=true;
@@ -6818,21 +6883,22 @@ function joinViaPeer(code,seq,tryNo){
      not finished registering yet, and a dropped handshake is not a
      wrong code — retry with backoff inside the join deadline */
   if(transient&&tryNo<12&&NET.joining){
-   if(!NET.rejoining&&tryNo>=1)onlineStatus(t("slowConnecting"));
-   var delay=Math.min(9000,1000*Math.pow(1.7,tryNo))+Math.random()*600;
+   var delay=Math.min(6000,500*Math.pow(1.6,tryNo))+Math.random()*400;
    NET.joinTimers.push(setTimeout(function(){
     if(seq===NET.joinSeq&&NET.joining)
      joinViaPeer(code,seq,tryNo+1);
    },delay));
    return;
   }
-  failJoin(msgKey,seq);
+  /* relay/local may still win: PeerJS giving up is not a failed join;
+     the overall join deadline decides */
+  if(!NET.relayClients.length&&!NET.localChan)failJoin(msgKey,seq);
  }
  /* broker registration hung half-open: recycle this attempt */
  NET.joinTimers.push(setTimeout(function(){
   if(!opened&&seq===NET.joinSeq&&NET.joining)fail("connError",true);
- },12000));
- peer.on("open",function(){
+ },8000));
+ function peerOpened(){
   opened=true;
   if(seq!==NET.joinSeq||!NET.joining)return;
   var conn;
@@ -6849,7 +6915,7 @@ function joinViaPeer(code,seq,tryNo){
    };
    hello();
    /* host may be slow to answer: repeat hello patiently */
-   [1800,4500,9000,16000,26000].forEach(function(ms){
+   [900,2200,4500,9000,16000,26000].forEach(function(ms){
     NET.joinTimers.push(setTimeout(hello,ms));
    });
   });
@@ -6866,7 +6932,9 @@ function joinViaPeer(code,seq,tryNo){
     if(NET.transport==="peer"&&NET.conn===conn)startGuestReconnect();
    }else fail("connError",true);
   });
- });
+ }
+ peer.on("open",peerOpened);
+ if(opened)peerOpened(); /* pre-warmed peer was already registered */
  peer.on("disconnected",function(){
   /* broker socket dropped; the game connection itself may be fine */
   if(MODE==="guest"||NET.joining){try{peer.reconnect();}catch(e){}}
@@ -6903,6 +6971,7 @@ function guestData(data,code,source,conn){
   clearTimeout(NET.rejoinTimer);NET.rejoinTimer=null;
   NET.joinTimers.forEach(clearTimeout);NET.joinTimers=[];
   NET.joinSeq++; /* invalidate any other in-flight join attempt */
+  closePrewarm();
   /* adopt the transport the host just answered on; if the local tab
      channel won, the internet attempt is no longer needed */
   if(source==="local"){
@@ -8099,6 +8168,7 @@ $("onlineBtn").addEventListener("click",function(){
  else if(PROFILE.name)$("nameIn").value=PROFILE.name;
  renderOnlineSetup();onlineStatus("");
  $("onlineOv").className="overlay on";
+ prewarmOnline();
 });
 $("onlineBackBtn").addEventListener("click",function(){
  cleanupNet();MODE="solo";hideAllOverlays();$("menuOv").className="overlay on";renderMenu();
@@ -8108,7 +8178,10 @@ $("joinBtn").addEventListener("click",function(){sfx("play");joinRoom();});
 $("codeIn").addEventListener("keydown",function(e){if(e.key==="Enter")joinRoom();});
 $("codeIn").addEventListener("input",function(){
  if(NET.joinFailed){NET.joinFailed=false;setOnlineBusy();}
+ prewarmOnline();
 });
+$("codeIn").addEventListener("focus",prewarmOnline);
+$("nameIn").addEventListener("focus",prewarmOnline);
 $("copyCodeBtn").addEventListener("click",function(){
  if(MODE==="host"&&!hostIsOnline()){toast(t("transportConnecting"));return;}
  var code=NET.code||"";
@@ -8207,6 +8280,9 @@ window.addEventListener("resize",function(){R.metrics=null;if(G)render();});
 applySettings();
 renderMenu();
 renderOnlineSetup();
+/* warm the online transports while the player reads the menu, so
+   Online Friends -> Create/Join feels instant (expires if unused) */
+setTimeout(function(){if(MODE==="solo"&&!NET.joining)prewarmOnline();},1500);
 renderSocial();
 document.addEventListener("pointerdown",function warmOnce(){
  document.removeEventListener("pointerdown",warmOnce);
@@ -8333,9 +8409,10 @@ window.addEventListener("hashchange",function(){
   hideAllOverlays();
   $("onlineOv").className="overlay on";
   renderOnlineSetup();
+  prewarmOnline();
   setTimeout(function(){
    if(MODE!=="guest"&&MODE!=="host")joinRoom(saved.code);
-  },400);
+  },50);
  }else{
   ssSet("poweruno-room",null);
  }
