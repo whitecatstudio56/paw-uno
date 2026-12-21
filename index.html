@@ -2186,6 +2186,7 @@ en:{tag:"Classic original UNO cards — match colour or number, first to empty y
  hostLeftRoom:"That room's host has left — ask your friend for a new code.",
  stillConnecting:"Still connecting — slow network, hang on…",
  slowConnecting:"🐌 Slow connection… still connecting — please wait, don't close this screen",
+ relayTrying:"⟳ Direct connection is slow — trying backup relay… please wait",relayJoined:"🌐 Joined online (backup relay).",
  connOnline:"● Online",connConnecting:"⟳ Connecting…",connReconnecting:"⟳ Reconnecting…",connOffline:"● Offline",
  offlineMsg:"📴 No internet right now — it will reconnect automatically when internet returns…",
  backOnline:"🌐 Back online!",actionQueued:"🐌 Slow connection — your move is saved and will send automatically…",
@@ -2331,6 +2332,7 @@ bn:{tag:"ক্লাসিক অরিজিনাল UNO কার্ড — 
  hostLeftRoom:"ওই রুমের হোস্ট চলে গেছে — বন্ধুর কাছ থেকে নতুন কোড চাও।",
  stillConnecting:"এখনো সংযোগ হচ্ছে — নেট ধীর, একটু অপেক্ষা করো…",
  slowConnecting:"🐌 ধীর সংযোগ… এখনো সংযোগ হচ্ছে — একটু অপেক্ষা করো, এই স্ক্রিন বন্ধ কোরো না",
+ relayTrying:"⟳ সরাসরি সংযোগ ধীর — ব্যাকআপ রিলে দিয়ে চেষ্টা হচ্ছে… একটু অপেক্ষা করো",relayJoined:"🌐 অনলাইনে ঢুকেছ (ব্যাকআপ রিলে)।",
  connOnline:"● অনলাইন",connConnecting:"⟳ সংযোগ হচ্ছে…",connReconnecting:"⟳ আবার সংযোগ হচ্ছে…",connOffline:"● অফলাইন",
  offlineMsg:"📴 এখন ইন্টারনেট নেই — ইন্টারনেট ফিরলেই নিজে নিজে আবার সংযোগ হবে…",
  backOnline:"🌐 আবার অনলাইন!",actionQueued:"🐌 ধীর সংযোগ — তোমার move সেভ আছে, নিজে নিজে পাঠিয়ে দেবে…",
@@ -5234,7 +5236,8 @@ var NET={peer:null,conn:null,code:null,started:false,fillAI:true,roomSize:2,game
  staleRegistry:false,queue:[],pendingAck:null,optimistic:null,lastMsgAt:0,lastPingAt:0,
  lastSyncAt:0,lastJoinCode:null,joinStartedAt:0,hostRegStartedAt:0,hostRegTimer:null,
  lastBrokerTry:0,stateSeq:0,lastStateSeq:0,lastSnapSig:{},lastLobbySig:null,
- seenIntents:{},intentSeq:0,socialTimers:{},socialAt:{}};
+ seenIntents:{},intentSeq:0,socialTimers:{},socialAt:{},
+ relayClients:[],relayRole:null,relayCode:null,relaySeq:0,relaySeen:{},relayConn:null,relayJoinSeq:0,relayHelloAt:0};
 function ssGet(k){try{return sessionStorage.getItem(k);}catch(e){return null;}}
 function ssSet(k,v){try{if(v==null)sessionStorage.removeItem(k);else sessionStorage.setItem(k,v);}catch(e){}}
 function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
@@ -5312,6 +5315,265 @@ function localGuestConn(){
  return {open:true,_local:true,_tabId:TAB_ID,
   send:function(obj){obj.tabId=TAB_ID;postLocal("host",obj);},
   close:function(){this.open=false;}};
+}
+
+/* ---- Backup relay transport (MQTT over secure WebSocket) ----
+   WebRTC guest->host often never opens on carrier NAT / Brave even
+   though the host registered fine. So host AND guest also connect to
+   several public MQTT brokers (no account/key) and publish the exact
+   same JSON protocol to room topics on ALL of them; whichever broker
+   both sides can reach carries the game, envelope ids dedupe the
+   copies. A hand-rolled MQTT 3.1.1 client keeps the file
+   self-contained (no CDN). Topics are derived from the room code, so
+   they are exactly as private as the code itself. */
+var RELAY_BROKERS=[
+ "wss://broker.emqx.io:8084/mqtt",
+ "wss://broker.hivemq.com:8884/mqtt",
+ "wss://test.mosquitto.org:8081/mqtt",
+ "wss://mqtt.eclipseprojects.io:443/mqtt"
+];
+function relayBrokers(){
+ try{
+  if(window.PAW_RELAY_BROKERS&&window.PAW_RELAY_BROKERS.length)
+   return window.PAW_RELAY_BROKERS.slice();
+  /* local test override only, never on the public site */
+  if(/^(localhost|127\.0\.0\.1)$/.test(location.hostname)){
+   var m=/[?&]relay=([^&]+)/.exec(location.search||"");
+   if(m)return [decodeURIComponent(m[1])];
+  }
+ }catch(e){}
+ return RELAY_BROKERS.slice();
+}
+function relayTopic(code,dir,id){
+ return "pawuno/v1/"+String(code||"").toLowerCase()+"/"+dir+(id?"/"+id:"");
+}
+function mqttPacket(type,body){
+ var out=[type],len=body.length;
+ do{var b=len%128;len=Math.floor(len/128);if(len>0)b|=128;out.push(b);}while(len>0);
+ return new Uint8Array(out.concat(body));
+}
+function mqttStr(str){
+ var bytes=new TextEncoder().encode(str);
+ return [bytes.length>>8,bytes.length&255].concat(Array.from(bytes));
+}
+function mqttClient(url,subTopic,onMsg,onState){
+ var c={url:url,ws:null,connected:false,dead:false,buf:[],pid:0,queue:[],retry:0,timers:[]};
+ function later(fn,ms){var id=setTimeout(fn,ms);c.timers.push(id);return id;}
+ function sendRaw(bytes){
+  if(c.ws&&c.ws.readyState===1){try{c.ws.send(bytes);return true;}catch(e){}}
+  return false;
+ }
+ function publishNow(topic,payload){
+  c.pid=(c.pid%60000)+1;
+  var body=mqttStr(topic).concat([c.pid>>8,c.pid&255],
+   Array.from(new TextEncoder().encode(payload)));
+  return sendRaw(mqttPacket(0x32,body)); /* PUBLISH QoS1 */
+ }
+ c.publish=function(topic,payload){
+  if(c.dead)return false;
+  if(c.connected)return publishNow(topic,payload);
+  if(c.queue.length>=40)c.queue.shift();
+  c.queue.push({topic:topic,payload:payload});
+  return false;
+ };
+ function flushQueue(){
+  var q=c.queue;c.queue=[];
+  q.forEach(function(m){publishNow(m.topic,m.payload);});
+ }
+ function handlePacket(type,body){
+  if(type===2){ /* CONNACK */
+   if(body.length>=2&&body[1]===0){
+    c.connected=true;c.retry=0;
+    c.pid=(c.pid%60000)+1;
+    sendRaw(mqttPacket(0x82,[c.pid>>8,c.pid&255].concat(mqttStr(subTopic),[1])));
+    flushQueue();onState();
+   }else if(c.ws)try{c.ws.close();}catch(e){}
+  }else if(type===3){ /* PUBLISH */
+   if(body.length<2)return;
+   var tl=(body[0]<<8)|body[1],off=2+tl;
+   var qos=(body._flags>>1)&3;
+   if(qos>0){
+    if(body.length<off+2)return;
+    var pid=(body[off]<<8)|body[off+1];off+=2;
+    sendRaw(mqttPacket(0x40,[pid>>8,pid&255])); /* PUBACK */
+   }
+   var payload=new TextDecoder().decode(new Uint8Array(body.slice(off)));
+   onMsg(payload);
+  }
+  /* PUBACK/SUBACK/PINGRESP need no action */
+ }
+ function feed(bytes){
+  c.buf=c.buf.concat(Array.from(bytes));
+  for(;;){
+   if(c.buf.length<2)return;
+   var mult=1,len=0,idx=1,digit;
+   do{
+    if(idx>=c.buf.length)return;
+    digit=c.buf[idx++];len+=(digit&127)*mult;mult*=128;
+    if(idx>5){c.buf=[];return;}
+   }while(digit&128);
+   if(c.buf.length<idx+len)return;
+   var first=c.buf[0],body=c.buf.slice(idx,idx+len);
+   body._flags=first&15;
+   c.buf=c.buf.slice(idx+len);
+   handlePacket(first>>4,body);
+  }
+ }
+ function connect(){
+  if(c.dead)return;
+  var ws;
+  try{ws=new WebSocket(url,"mqtt");}catch(e){schedule();return;}
+  c.ws=ws;ws.binaryType="arraybuffer";
+  var opened=false;
+  var watchdog=later(function(){
+   if(!opened&&!c.dead){try{ws.close();}catch(e){}}
+  },9000);
+  ws.onopen=function(){
+   opened=true;clearTimeout(watchdog);
+   var cid="paw-"+Math.random().toString(36).slice(2,12);
+   var body=[0,4,77,81,84,84,4,2,0,30].concat(mqttStr(cid));
+   sendRaw(mqttPacket(0x10,body)); /* CONNECT, clean session, ka 30s */
+  };
+  ws.onmessage=function(e){
+   if(e.data instanceof ArrayBuffer)feed(new Uint8Array(e.data));
+   else if(e.data&&e.data.arrayBuffer)e.data.arrayBuffer().then(function(b){feed(new Uint8Array(b));});
+  };
+  ws.onclose=function(){
+   var was=c.connected;c.connected=false;c.buf=[];
+   if(c.ws===ws)c.ws=null;
+   if(was)onState();
+   schedule();
+  };
+  ws.onerror=function(){try{ws.close();}catch(e){}};
+ }
+ function schedule(){
+  if(c.dead)return;
+  c.retry++;
+  var delay=Math.min(30000,2000*Math.pow(1.8,Math.min(c.retry,6)))+Math.random()*800;
+  later(connect,delay);
+ }
+ /* keepalive ping well inside the 30s broker timeout */
+ (function pingLoop(){
+  later(function(){
+   if(c.dead)return;
+   if(c.connected)sendRaw(mqttPacket(0xC0,[]));
+   pingLoop();
+  },18000);
+ })();
+ c.close=function(){
+  c.dead=true;c.connected=false;
+  c.timers.forEach(clearTimeout);c.timers=[];
+  if(c.ws){try{c.ws.onclose=null;c.ws.close();}catch(e){}c.ws=null;}
+ };
+ connect();
+ return c;
+}
+function relayAnyConnected(){
+ return NET.relayClients.some(function(c){return c.connected;});
+}
+function hostIsOnline(){
+ return NET.peerState==="online"||relayAnyConnected();
+}
+function relayDedupe(mid){
+ if(!mid)return false;
+ var now=Date.now();
+ if(NET.relaySeen[mid])return true;
+ NET.relaySeen[mid]=now;
+ var keys=Object.keys(NET.relaySeen);
+ if(keys.length>500)keys.slice(0,keys.length-400).forEach(function(k){delete NET.relaySeen[k];});
+ return false;
+}
+function relayPublishAll(topic,obj){
+ var payload=JSON.stringify(obj);
+ NET.relayClients.forEach(function(c){c.publish(topic,payload);});
+}
+function relaySendToGuest(tabId,obj){
+ relayPublishAll(relayTopic(NET.code,"to-guest",tabId),
+  {mid:TAB_ID+"-"+(++NET.relaySeq),payload:obj});
+}
+function relaySendToHost(obj){
+ relayPublishAll(relayTopic(NET.relayCode||NET.code,"to-host"),
+  {mid:TAB_ID+"-"+(++NET.relaySeq),from:TAB_ID,payload:obj});
+}
+function relayHostConn(tabId){
+ var conn={_relay:true,_local:false,_tabId:tabId,_seat:null,_closed:false,
+  send:function(obj){relaySendToGuest(tabId,obj);},
+  close:function(){this._closed=true;}};
+ Object.defineProperty(conn,"open",{get:function(){
+  return !conn._closed&&relayAnyConnected();}});
+ return conn;
+}
+function makeRelayGuestConn(){
+ var conn={_relay:true,_local:false,_tabId:TAB_ID,
+  send:function(obj){obj.tabId=TAB_ID;relaySendToHost(obj);},
+  close:function(){closeRelay();}};
+ Object.defineProperty(conn,"open",{get:function(){return relayAnyConnected();}});
+ return conn;
+}
+function relayOnMsg(payloadStr){
+ var env;try{env=JSON.parse(payloadStr);}catch(e){return;}
+ if(!env||!env.payload||relayDedupe(env.mid))return;
+ var data=env.payload;
+ if(NET.relayRole==="host"&&MODE==="host"){
+  var from=env.from;if(!from)return;
+  var seat=seatByTabId(from);
+  if(data.t==="ping"){
+   if(seat>=0){touchSeat(seat);relaySendToGuest(from,{t:"pong"});}
+   return;
+  }
+  if(data.t==="hello"){data.tabId=from;hostHello(relayHostConn(from),data);return;}
+  if(seat<0)return;
+  touchSeat(seat);
+  if(data.t==="ready")hostReadyChange(seat,!!data.ready);
+  else if(data.t==="intent")hostIntent(seat,data);
+ }else if(NET.relayRole==="guest"){
+  if(data.t==="pong"){NET.lastMsgAt=Date.now();NET.lastHostHb=Date.now();return;}
+  guestData(data,NET.relayCode,"relay",NET.relayConn);
+ }
+}
+function relayOnState(){
+ updateNetChip();
+ if(MODE==="host"&&$("lobbyOv").classList.contains("on"))renderLobby();
+ if(NET.relayRole==="guest"&&NET.joining&&relayAnyConnected())
+  relayHello();
+ if(NET.relayRole==="guest"&&MODE==="guest"&&NET.transport==="relay"&&
+    relayAnyConnected()&&NET.queue.length)
+  setTimeout(flushNetQueue,90);
+}
+function startRelay(role,code){
+ if(NET.relayRole===role&&NET.relayCode===code&&
+    NET.relayClients.some(function(c){return !c.dead;}))return;
+ closeRelay();
+ NET.relayRole=role;NET.relayCode=code;
+ if(role==="guest"&&!NET.relayConn)NET.relayConn=makeRelayGuestConn();
+ var sub=role==="host"?relayTopic(code,"to-host")
+  :relayTopic(code,"to-guest",TAB_ID);
+ NET.relayClients=relayBrokers().map(function(url){
+  return mqttClient(url,sub,relayOnMsg,relayOnState);
+ });
+}
+function closeRelay(){
+ NET.relayClients.forEach(function(c){c.close();});
+ NET.relayClients=[];NET.relayRole=null;NET.relayCode=null;
+}
+function relayHello(){
+ if(!NET.joining||!relayAnyConnected())return;
+ if(Date.now()-NET.relayHelloAt<700)return;
+ NET.relayHelloAt=Date.now();
+ relaySendToHost({t:"hello",name:NET.myName,kind:NET.myKind,tabId:TAB_ID});
+}
+function startGuestRelay(code,seq){
+ if(seq!==NET.joinSeq||!NET.joining)return;
+ if(NET.relayRole==="guest"&&NET.relayCode===code&&
+    NET.relayClients.some(function(c){return !c.dead;})){relayHello();return;}
+ if(!NET.rejoining)onlineStatus(t("relayTrying"));
+ startRelay("guest",code);
+ relayHello();
+ [900,2200,4500,9000,16000,26000].forEach(function(ms){
+  NET.joinTimers.push(setTimeout(function(){
+   if(seq===NET.joinSeq&&NET.joining)relayHello();
+  },ms));
+ });
 }
 function seatByTabId(tabId){
  if(!tabId)return -1;
@@ -5405,13 +5667,13 @@ function startNetHeartbeat(){
    /* peer guest: no constant heartbeat traffic — only ping when the
       line has been silent a while, so a zombie connection (network
       switch that never fired close) is still detected on slow nets */
-   if(NET.transport==="peer"&&NET.conn&&NET.conn.open&&!NET.joining&&
+   if((NET.transport==="peer"||NET.transport==="relay")&&NET.conn&&NET.conn.open&&!NET.joining&&
       now-NET.lastPingAt>20000){
     NET.lastPingAt=now;
     try{NET.conn.send({t:"ping",tabId:TAB_ID});}catch(e){}
    }
    if(!document.hidden&&navigator.onLine!==false&&!NET.rejoining&&!NET.joining&&!NET.leaving){
-    if(NET.transport==="peer"&&NET.lastMsgAt&&now-NET.lastMsgAt>50000)
+    if((NET.transport==="peer"||NET.transport==="relay")&&NET.lastMsgAt&&now-NET.lastMsgAt>50000)
      startGuestReconnect(); /* silent for 50s despite pings: line is dead */
     else if(NET.transport&&(!NET.conn||!NET.conn.open)&&NET.code)
      startGuestReconnect(); /* connection dropped without a close event */
@@ -5795,7 +6057,7 @@ function netQuality(){
  if(navigator.onLine===false&&(MODE!=="solo"||NET.joining||NET.creating))return "offline";
  if(NET.rejoining)return "reconnecting";
  if(NET.joining||NET.creating)return "connecting";
- if(MODE==="host"&&NET.code)return NET.peerState==="online"?"online":"connecting";
+ if(MODE==="host"&&NET.code)return hostIsOnline()?"online":"connecting";
  if(MODE==="guest"&&NET.code)return (NET.conn&&NET.conn.open)?"online":"reconnecting";
  return null;
 }
@@ -5808,18 +6070,19 @@ function lobbyTransportText(){
  var q=netQualityLabel();
  var base;
  if(MODE==="host"){
-  if(NET.peerState==="online")base=t("transportOnline");
+  if(hostIsOnline())base=t("transportOnline");
   else if(NET.peerState==="local")base=t("transportLocalHost");
   else base=(NET.hostRegStartedAt&&Date.now()-NET.hostRegStartedAt>7000)
    ?t("transportSlow"):t("transportConnecting");
- }else base=t(NET.transport==="local"?"transportLocalGuest":"transportPeerGuest");
+ }else base=t(NET.transport==="local"?"transportLocalGuest":
+   NET.transport==="relay"?"relayJoined":"transportPeerGuest");
  return (q?q+" · ":"")+base;
 }
 function updateNetChip(){
  var q=netQualityLabel();
  if(MODE!=="solo"&&NET.code){
   var room=$("hudRoom");
-  if(room){var shownCode=(MODE==="host"&&NET.peerState!=="online")?"UNO-••••":NET.code;var txt=t("roomChip",{code:shownCode})+(q?" · "+q:"");
+  if(room){var shownCode=(MODE==="host"&&!hostIsOnline())?"UNO-••••":NET.code;var txt=t("roomChip",{code:shownCode})+(q?" · "+q:"");
    if(room.textContent!==txt){room.textContent=txt;if(typeof R!=="undefined")R.cache.hudRoom=txt;}
    room.className="stat on";}
  }
@@ -5836,7 +6099,7 @@ function canStartGame(){
 function renderLobby(){
  $("lobbyTitle").textContent="🌐 "+t("lobby");
  $("lobbyHint").textContent=t("lobbyHint");
- var hostOnline=MODE!=="host"||NET.peerState==="online";
+ var hostOnline=MODE!=="host"||hostIsOnline();
  $("roomCodeBig").textContent=hostOnline?(NET.code||""):"UNO-••••";
  $("copyCodeBtn").disabled=!hostOnline;$("inviteBtn").disabled=!hostOnline;
  $("copyCodeBtn").style.opacity=hostOnline?"":"0.45";$("inviteBtn").style.opacity=hostOnline?"":"0.45";
@@ -5936,6 +6199,7 @@ function cleanupNet(){
  clearTimeout(NET.joinProbe);NET.joinProbe=null;NET.joining=false;NET.creating=false;
  NET.joinFailed=false;NET.hostProbeAt=0;NET.hostProbes=0;
  NET.joinTimers.forEach(clearTimeout);NET.joinTimers=[];
+ closeRelay();
  clearTimeout(NET.rejoinTimer);NET.rejoinTimer=null;
  clearTimeout(NET.hostRegTimer);NET.hostRegTimer=null;
  NET.rejoining=false;NET.rejoinTries=0;NET.leaving=false;
@@ -6035,6 +6299,7 @@ function createRoom(attempt){
  NET.seats=Array(NET.roomSize).fill(null);
  NET.seats[0]={human:true,name:NET.myName,kind:NET.myKind,ready:true,connected:true,conn:null,tabId:TAB_ID,lastSeen:Date.now()};
  openLocalChan(code);
+ startRelay("host",code);
  writeRoomRegistry();
  startNetHeartbeat();
  ssSet("poweruno-room",JSON.stringify({role:"host",code:code}));
@@ -6118,7 +6383,7 @@ function registerHostPeer(code,attempt,retry){
   if(type==="unavailable-id"&&retry===0&&attempt<5&&!guestsIn&&!NET.started){
    /* code already taken by a remote room: pick a fresh code */
    clearTimeout(NET.hostRegTimer);
-   removeRoomRegistry();closeLocalChan();stopNetHeartbeat();
+   removeRoomRegistry();closeLocalChan();closeRelay();stopNetHeartbeat();
    try{peer.destroy();}catch(e){}
    NET.peer=null;NET.code=null;MODE="solo";
    createRoom(attempt+1);
@@ -6432,6 +6697,7 @@ function joinRoom(codeOverride,isRejoin){
  NET.joinFailed=false;NET.lastJoinCode=code;NET.joinStartedAt=Date.now();
  onlineStatus(navigator.onLine===false?t("offlineMsg")
   :"⟳ "+t("joiningRoom",{code:code}));
+ var wasRelay=NET.transport==="relay";
  NET.joining=true;NET.transport=null;NET.lastHostHb=0;updateNetChip();
  NET.hostProbeAt=0;NET.hostProbes=0;
  NET.staleRegistry=roomRegistryStale(code);
@@ -6472,6 +6738,12 @@ function joinRoom(codeOverride,isRejoin){
  }else{
   joinViaPeer(code,seq,0);
  }
+ /* Direct WebRTC to the host often never opens on carrier NAT/Brave
+    even when the room exists: if no welcome within ~6s (sooner on a
+    rejoin), join over the backup MQTT relay instead. */
+ NET.joinTimers.push(setTimeout(function(){
+  if(seq===NET.joinSeq&&NET.joining)startGuestRelay(code,seq);
+ },(isRejoin||wasRelay)?1000:6000));
 }
 function failJoin(msgKey,seq){
  if(seq!=null&&seq!==NET.joinSeq)return;
@@ -6523,7 +6795,7 @@ function scheduleRejoinRetry(){
 }
 function joinViaPeer(code,seq,tryNo){
  if(seq!==NET.joinSeq||!NET.joining)return;
- if(typeof Peer==="undefined"){failJoin("peerMissing",seq);return;}
+ if(typeof Peer==="undefined"){startGuestRelay(code,seq);return;}
  if(navigator.onLine===false){
   /* offline: local tab may still answer; keep the internet attempt
      queued patiently for when the connection returns */
@@ -6568,7 +6840,7 @@ function joinViaPeer(code,seq,tryNo){
   catch(e){fail("connError",true);return;}
   NET.conn=conn;
   if(!NET.rejoining)onlineStatus("⟳ Found room server — connecting to host…");
-  try{var pc=conn.peerConnection;if(pc)pc.addEventListener("iceconnectionstatechange",function(){if((pc.iceConnectionState==="failed")&&NET.joining&&seq===NET.joinSeq)fail("connError",false);});}catch(e){}
+  try{var pc=conn.peerConnection;if(pc)pc.addEventListener("iceconnectionstatechange",function(){if((pc.iceConnectionState==="failed")&&NET.joining&&seq===NET.joinSeq)startGuestRelay(code,seq);});}catch(e){}
   conn.on("open",function(){
    if(!NET.rejoining)onlineStatus("⟳ Connected to host — joining room…");
    var hello=function(){
@@ -6615,6 +6887,11 @@ function guestData(data,code,source,conn){
     data.t==="choose"||data.t==="unoPrompt"||data.t==="welcome")
   NET.pendingAck=null;
  if(data.t==="welcome"){
+  /* already in via another transport: a late duplicate welcome must
+     not flip the working connection to a different transport */
+  if(MODE==="guest"&&NET.code===(data.code||code)&&!NET.joining&&
+     !NET.rejoining&&NET.transport&&source!==NET.transport&&
+     NET.conn&&NET.conn.open)return;
   var wasGuest=MODE==="guest"&&NET.code===(data.code||code);
   var wasRejoin=NET.rejoining;
   if(!wasGuest)NET.lastStateSeq=0;
@@ -6631,8 +6908,14 @@ function guestData(data,code,source,conn){
   if(source==="local"){
    NET.transport="local";NET.conn=localGuestConn();
    if(NET.peer){try{NET.peer.destroy();}catch(e){}NET.peer=null;}
+   closeRelay();
   }else if(source==="peer"&&conn){
    NET.transport="peer";NET.conn=conn;
+   closeRelay();
+  }else if(source==="relay"){
+   NET.transport="relay";NET.conn=NET.relayConn||makeRelayGuestConn();
+   NET.relayConn=NET.conn;
+   if(NET.peer){try{NET.peer.destroy();}catch(e){}NET.peer=null;}
   }
   if(data.name){NET.myName=data.name;$("nameIn").value=data.name;}
   if(data.kind&&ALL_KINDS.indexOf(data.kind)>=0)NET.myKind=data.kind;
@@ -7753,7 +8036,7 @@ function copyInviteFallback(text,code){
  },function(){showInviteManual(text,code);});
 }
 function shareInvite(){
- if(MODE==="host"&&NET.peerState!=="online"){toast(t("transportConnecting"));return;}
+ if(MODE==="host"&&!hostIsOnline()){toast(t("transportConnecting"));return;}
  var code=NET.code||"";
  var text=inviteTextFor(code);
  var data={title:"Paw UNO",text:text};
@@ -7827,7 +8110,7 @@ $("codeIn").addEventListener("input",function(){
  if(NET.joinFailed){NET.joinFailed=false;setOnlineBusy();}
 });
 $("copyCodeBtn").addEventListener("click",function(){
- if(MODE==="host"&&NET.peerState!=="online"){toast(t("transportConnecting"));return;}
+ if(MODE==="host"&&!hostIsOnline()){toast(t("transportConnecting"));return;}
  var code=NET.code||"";
  function done(){
   $("copyCodeBtn").textContent=t("copied");
@@ -7971,7 +8254,7 @@ document.addEventListener("visibilitychange",function(){
   NET.lastHostHb=Date.now();NET.hostProbeAt=0;NET.hostProbes=0;
   if(NET.transport==="local")
    postLocal("host",{t:"hello",name:NET.myName,kind:NET.myKind,tabId:TAB_ID});
-  else if(NET.transport==="peer"&&(!NET.conn||!NET.conn.open))
+  else if((NET.transport==="peer"||NET.transport==="relay")&&(!NET.conn||!NET.conn.open))
    startGuestReconnect();
   NET.lastMsgAt=Date.now(); /* returning tab: no false silence alarm */
   flushNetQueue();
@@ -8027,7 +8310,7 @@ window.addEventListener("pageshow",function(e){
  }else if(MODE==="guest"&&NET.code){
   NET.lastHostHb=Date.now();NET.hostProbes=0;
   if(NET.transport==="local")postLocal("host",{t:"hello",name:NET.myName,kind:NET.myKind,tabId:TAB_ID});
-  else if(NET.transport==="peer"&&(!NET.conn||!NET.conn.open))startGuestReconnect();
+  else if((NET.transport==="peer"||NET.transport==="relay")&&(!NET.conn||!NET.conn.open))startGuestReconnect();
   sendIntent({action:"sync"});
  }
 });
@@ -8060,7 +8343,7 @@ window.addEventListener("hashchange",function(){
 /* exposed for verification probes */
 window.PowerUNO={getState:function(){return G;},getMode:function(){return MODE;},
  getTabId:function(){return TAB_ID;},getTransport:function(){return NET.transport;},
- getPeerState:function(){return NET.peerState;},getSeat:function(){return MY_SEAT;},
+ getPeerState:function(){return NET.peerState;},getRelayState:function(){return {role:NET.relayRole,connected:NET.relayClients.filter(function(c){return c.connected;}).length,total:NET.relayClients.length};},getSeat:function(){return MY_SEAT;},
  getTouch:function(){return TAP?{kind:TAP.kind,drag:!!TAP.drag,fired:!!TAP.fired}:null;},
  getNet:function(){return NET;},netQuality:netQuality,flushNetQueue:flushNetQueue,startGuestReconnect:startGuestReconnect,canPlay:canPlay,newMatch:newMatch,setLang:setLang,
  getPlayerCount:function(){return PLAYER_COUNT;},setPlayerCount:setPlayerCount,
