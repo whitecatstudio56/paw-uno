@@ -1814,7 +1814,7 @@ body.touching #hand.myTurnWave .card,
  #menuOv h1{font-size:34px;margin:0}
  #menuTag{margin:2px 0 4px}
  .menuCast{display:none}
- .menuCards{transform:scale(.82);margin:-8px 0 -14px}
+ .menuCards{transform:scale(.78);height:64px;align-items:center;margin:12px 0 10px}
  #menuOv .countLbl{margin:5px 0 3px}
  #menuOv .bigBtn{height:46px;margin-top:7px;font-size:16px}
  #menuOv .targetLine{margin:3px 0 0}
@@ -2605,9 +2605,23 @@ var MODE="solo";          /* solo | host | guest */
 var PLAYER_COUNT=2;       /* chosen total players, 2-6, default 2, remembered in-session */
 var GAME_MODE="classic";  /* classic (default) | mercy — fresh load always starts Classic */
 var SETTINGS={difficulty:"normal",timer:0,scoreTarget:0,music:false,vibrate:true,anim:"full",theme:"classic",back:"paw"};
-/* Fixed readable bot pace: think -> card lift preview -> fly -> effect pause.
-   No separate speed setting; human input stays snappy. */
-var BOT_PACE={think:850,thinkExtra:600,lift:340,fly:580,after:700,beat:420,drawGap:360,choose:600};
+/* Human-like bot pace (round 5): bots visibly think before acting, with
+   varied (never robotic-uniform) delays, and a readable pause after each
+   card lands so players can follow. Think 1.2-2.2s, after-card pause
+   0.75-1.05s. Getters re-roll on every read, so every bot turn differs.
+   Human input stays instant; bot choices/difficulty unchanged. */
+function botDelay(min,max){ /* triangular: mostly mid-range, sometimes quick/slow */
+ return Math.round(min+(max-min)*((Math.random()+Math.random())/2));
+}
+var BOT_PACE={lift:380,fly:620};
+Object.defineProperties(BOT_PACE,{
+ think:{get:function(){return botDelay(1200,2200);}},
+ thinkExtra:{get:function(){return botDelay(900,1600);}},
+ after:{get:function(){return botDelay(750,1050);}},
+ beat:{get:function(){return botDelay(550,850);}},
+ drawGap:{get:function(){return botDelay(520,820);}},
+ choose:{get:function(){return botDelay(850,1400);}}
+});
 /* ===== Adaptive performance tiers (invisible; no quality setting) =====
    tier 0 full (desktop) · 1 lite (phone/touch/small by default) · 2 min.
    Frame times are sampled in-game; sustained slow frames step effects down
@@ -4307,7 +4321,7 @@ function afterPlay(player,card){
   }
   G.currentColour=bestColour(player);render();colourBurst(G.currentColour);
   if(isAISeat(player)){G.thinkView=seatToView(player);render();
-   later(function(){G.thinkView=-1;resolveCard(player,card);},BOT_PACE.lift);return;}
+   later(function(){G.thinkView=-1;resolveCard(player,card);},BOT_PACE.choose);return;}
  }
  resolveCard(player,card);
 }
@@ -4843,14 +4857,17 @@ function finishTurn(player,next){
     showBanner({raw:"😅",k:"unoForgot",v:{nameSeat:player}},1400);
     sfx("bad");
     later(function(){beginTurn(next);},Math.max(1100,fxWait(BOT_PACE.beat)));
-   },950);
+   },botDelay(1200,1800));
    return;
   }
-  showUnoBubble(seatToView(player));
-  if(MODE==="host")broadcast({t:"event",ev:{kind:"unoBubble",seat:player}});
-  setMsgObj({k:"unoCall",v:{nameSeat:player}});
-  sfx("uno");aiReact(player,"uno",0.6);
-  later(function(){beginTurn(next);},Math.max(BOT_PACE.after+350,fxWait(BOT_PACE.beat)));
+  later(function(){
+   if(G.over)return;
+   showUnoBubble(seatToView(player));
+   if(MODE==="host")broadcast({t:"event",ev:{kind:"unoBubble",seat:player}});
+   setMsgObj({k:"unoCall",v:{nameSeat:player}});
+   sfx("uno");aiReact(player,"uno",0.6);
+   later(function(){beginTurn(next);},Math.max(BOT_PACE.after,fxWait(BOT_PACE.beat)));
+  },botDelay(500,950));
   return;
  }
  /* readable pause: bot effect/banner/stream fully resolves before next turn glow */
@@ -5177,8 +5194,8 @@ function aiTurn(player){
   }
   if(willStack){
    var sc=SETTINGS.difficulty==="easy"?valid[Math.floor(Math.random()*valid.length)]:valid[0];
-   later(function(){botPlayCard(player,sc);},180);
-  }else later(function(){G.thinkView=-1;acceptStackPenalty(player);},280);
+   later(function(){botPlayCard(player,sc);},botDelay(450,900));
+  }else later(function(){G.thinkView=-1;acceptStackPenalty(player);},botDelay(600,1100));
   return;
  }
  if(G.bombPending&&G.bombPending.target===player){
@@ -5187,9 +5204,9 @@ function aiTurn(player){
   });
   if(resp.length&&Math.random()<0.88){
    var rc=resp.filter(function(c){return c.type==="bomb";})[0]||resp[0];
-   later(function(){botPlayCard(player,rc);},180);
+   later(function(){botPlayCard(player,rc);},botDelay(450,900));
   }else{
-   later(function(){G.thinkView=-1;acceptBombPenalty(player);},280);
+   later(function(){G.thinkView=-1;acceptBombPenalty(player);},botDelay(600,1100));
   }
   return;
  }
@@ -5197,14 +5214,14 @@ function aiTurn(player){
  if(options.length===0){
   if(G.extraPlay){
    G.extraPlay=false;
-   later(function(){beginTurn(nextIdx(player,1));},520);
+   later(function(){beginTurn(nextIdx(player,1));},botDelay(700,1150));
    return;
   }
   later(function(){
    G.thinkView=-1;
    var dp=$("drawPile");dp.classList.remove("pilePulse");void dp.offsetWidth;dp.classList.add("pilePulse");
    doDraw(player);
-  },BOT_PACE.lift);
+  },botDelay(500,950));
   return;
  }
  var card=aiChoose(player,options);
@@ -7683,7 +7700,7 @@ function sendChat(text){
     var pool=STR[LANG].aiChatReply;
     receiveChat(seat,pool[Math.floor(Math.random()*pool.length)],true);
     showEmoji(seatToView(seat),EMOJIS[Math.floor(Math.random()*10)]);
-   },900+Math.random()*900);
+   },botDelay(1100,2200));
   }
  }
  return true;
@@ -7709,7 +7726,7 @@ function aiReact(seat,kind,prob){
    receiveChat(seat,text,true);
    if(MODE==="host")broadcast({t:"chat",seat:seat,text:text});
   }
- },550+Math.random()*650);
+ },botDelay(800,1700));
 }
 function closePanelEl(panel){
  /* slide away via transition; the panel stays pre-rendered for an instant
