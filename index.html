@@ -437,7 +437,7 @@ body.perf-min #readyBtn.bigBtn,body.perf-min #startBtn.bigBtn{animation:none}
 .socBtn:active{transform:scale(.88)}
 .socBadge{position:absolute;top:-4px;right:-4px;min-width:19px;height:19px;border-radius:999px;background:var(--red);border:2px solid #fff;color:#fff;font-size:10.5px;font-weight:900;display:none;align-items:center;justify-content:center;padding:0 4px}
 .socBadge.on{display:flex;animation:popIn .3s cubic-bezier(.2,1.8,.4,1)}
-.floatPanel{position:fixed;left:10px;right:10px;bottom:calc(10px + var(--bottom-pad));z-index:90;background:linear-gradient(165deg,#0f4a61,#062a39);border:2px solid rgba(255,255,255,.28);border-radius:22px;padding:14px;box-shadow:0 26px 52px rgba(0,0,0,.6);display:none;max-width:520px;margin:0 auto}
+.floatPanel{position:fixed;left:10px;right:10px;bottom:calc(186px + var(--bottom-pad));z-index:90;background:linear-gradient(165deg,#0f4a61,#062a39);border:2px solid rgba(255,255,255,.28);border-radius:22px;padding:14px;box-shadow:0 26px 52px rgba(0,0,0,.6);display:none;max-width:520px;margin:0 auto}
 .floatPanel.on{display:block;animation:panelUp .3s cubic-bezier(.2,1.4,.4,1)}
 @keyframes panelUp{from{transform:translateY(46px);opacity:0}to{transform:none;opacity:1}}
 .floatPanel h3{margin:0 0 10px;font-size:17px;font-weight:900;display:flex;align-items:center;justify-content:space-between}
@@ -463,7 +463,7 @@ body.perf-min #readyBtn.bigBtn,body.perf-min #startBtn.bigBtn{animation:none}
 .chatBubble{position:fixed;z-index:94;pointer-events:none;transform:translate(-50%,-100%);background:#fff;color:#123;font-weight:800;font-size:13px;padding:7px 12px;border-radius:16px;max-width:190px;text-align:center;box-shadow:0 10px 22px rgba(0,0,0,.42);animation:bubbleIn 3s ease both;word-break:break-word}
 .chatBubble::after{content:"";position:absolute;left:50%;bottom:-7px;margin-left:-7px;border:7px solid transparent;border-top-color:#fff;border-bottom:0}
 @keyframes bubbleIn{0%{opacity:0;transform:translate(-50%,-84%) scale(.7)}12%{opacity:1;transform:translate(-50%,-100%) scale(1.06)}20%{transform:translate(-50%,-100%) scale(1)}82%{opacity:1}100%{opacity:0;transform:translate(-50%,-112%)}}
-#toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top,0px));transform:translateX(-50%) translateY(-90px);z-index:120;background:linear-gradient(160deg,#3a2b00,#171100);border:2px solid var(--gold);color:#fff;border-radius:16px;padding:11px 18px;font-weight:900;font-size:14.5px;box-shadow:0 18px 36px rgba(0,0,0,.55);transition:transform .4s cubic-bezier(.2,1.5,.4,1);max-width:92vw;text-align:center}
+#toast{pointer-events:none;position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top,0px));transform:translateX(-50%) translateY(-90px);z-index:120;background:linear-gradient(160deg,#3a2b00,#171100);border:2px solid var(--gold);color:#fff;border-radius:16px;padding:11px 18px;font-weight:900;font-size:14.5px;box-shadow:0 18px 36px rgba(0,0,0,.55);transition:transform .4s cubic-bezier(.2,1.5,.4,1);max-width:92vw;text-align:center}
 #toast.on{transform:translateX(-50%) translateY(0)}
 #splash{position:fixed;inset:0;z-index:200;background:radial-gradient(100% 80% at 50% 35%,#14707e,#031a24 78%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;transition:opacity .45s,visibility .45s}
 #splash.off{opacity:0;visibility:hidden}
@@ -1808,6 +1808,53 @@ body.perf-lite .chatBubble,body.perf-lite .landPopFx,body.perf-lite .turnDot{wil
 body.touching #hand.myTurnWave .card,
 #hand.scrolling.myTurnWave .card{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){body.perf-lite #unoBtn.on{animation:none}}
+/* round4: menu fits phone height without clipped bottom buttons */
+@media (max-height:920px){
+ #menuOv .sheet{padding:12px 16px}
+ #menuOv h1{font-size:34px;margin:0}
+ #menuTag{margin:2px 0 4px}
+ .menuCast{display:none}
+ .menuCards{transform:scale(.82);margin:-8px 0 -14px}
+ #menuOv .countLbl{margin:5px 0 3px}
+ #menuOv .bigBtn{height:46px;margin-top:7px;font-size:16px}
+ #menuOv .targetLine{margin:3px 0 0}
+ .studioCredit{margin:6px 0 0}
+}
+@media (max-height:640px){
+ .menuCards{display:none}
+ #menuOv .bigBtn{height:40px}
+ #menuOv h1{font-size:26px}
+ #menuTag{display:none}
+ #menuOv .countChip{width:36px;height:36px;font-size:16px}
+ #menuOv .modeChip{height:36px}
+ #menuOv .targetPick .modeChip{height:34px}
+ #menuOv .countLbl{margin:3px 0 2px;font-size:12px}
+ .studioCredit{display:none}
+ #menuOv .sheet{padding:8px 14px}
+ #menuOv h1{font-size:22px}
+ #menuOv .countChip{width:32px;height:32px}
+ #menuOv .modeChip{height:32px}
+ #menuOv .targetPick .modeChip{height:30px}
+ #menuOv .bigBtn{height:38px;margin-top:5px}
+}
+@media (max-height:920px){
+ #lobbyOv .sheet,#onlineOv .sheet{padding:12px 16px}
+ #lobbyOv h2,#onlineOv h2{margin:0 0 6px;font-size:22px}
+ #lobbyHint{display:none}
+ #lobbyOv .countLbl,#onlineOv .countLbl{margin:5px 0 3px}
+ #lobbyOv .bigBtn,#onlineOv .bigBtn{height:46px;margin-top:7px;font-size:16px}
+ #lobbyOv .targetLine,#onlineOv .targetLine{margin:3px 0 0}
+ .lobbyList{gap:5px;margin:6px 0}
+ .lobbyRow{padding:5px 10px}
+ .toggleRow{padding:6px 10px;margin-top:6px}
+ #lobbyOv .countChip{width:40px;height:40px}
+ #lobbyOv .modeChip{height:40px}
+ #lobbyTransport{display:none}
+ #seatsLine{margin:2px 0;font-size:12px}
+ #lobbyOv #startBtn,#lobbyOv #readyBtn{min-height:48px;height:48px}
+ .lobbyCodeRow .bigBtn{min-height:42px;height:42px}
+ #lobbyStatus{font-size:12px;margin:2px 0}
+}
 </style>
 </head>
 <body>
@@ -2906,11 +2953,18 @@ function render(){
  prevTurnView=G.turn;
  /* discard top card: rebuild only when it actually changes */
  var slot=$("discardSlot"),tc0=topCard();
- var dKey=tc0.id+"|"+cardSig(tc0)+"|"+G.discard.length+"|"+(G.landPop?1:0)+"|"+LANG;
+ /* while the played card is still flying to the pile, keep showing
+    the previous top card — otherwise the same card is visible twice
+    (once on the pile, once in the air) */
+ var flyHide=(typeof FLY_DISCARD!=="undefined"&&FLY_DISCARD&&tc0&&
+   FLY_DISCARD.id===tc0.id&&G.discard.length>1);
+ if(flyHide){var prevD=G.discard[G.discard.length-2];
+  tc0=(prevD&&prevD.id!==tc0.id)?prevD:{type:"back",id:-3,color:null};}
+ var dKey=tc0.id+"|"+cardSig(tc0)+"|"+G.discard.length+"|"+(G.landPop?1:0)+"|"+LANG+"|"+(flyHide?1:0);
  if(R.discardKey!==dKey){
   R.discardKey=dKey;
   var old=slot.querySelector(".card");if(old)old.remove();
-  var tc=cardEl(tc0,"mini"+(G.landPop?" land":""));
+  var tc=cardEl(tc0,"mini"+(G.landPop?" land":""));tc.dataset.cardId=tc0.id;
   tc.style.transform="rotate("+((G.discard.length*37)%13-6)+"deg)";
   slot.appendChild(tc);
  }
@@ -3935,10 +3989,16 @@ function openDiscardPicker(seat,cb){
 function cardTapInvalid(card){
  return (G.drewId!=null&&card.id!==G.drewId&&!G.bombPending)||!canPlay(card);
 }
-var lastErrorAt=0;
+var lastErrorAt=0,lastWaitAt=0;
+function waitFeedback(el){
+ var now=Date.now();if(now-lastWaitAt<900)return;lastWaitAt=now;
+ setMsgText(t("waitTurn",{name:pnameShort(G?G.turn:0)}));vibrate(18);
+ if(el)shake(el);
+}
 function onCardTap(card,el){
- if(!G||G.over||G.busy||G.paused||G.turn!==0)return;
- if(MODE==="guest"&&(NET.optimistic||NET.pendingAck))return;
+ if(!G||G.over||G.paused)return;
+ if(G.busy||G.turn!==0){waitFeedback(el);return;}
+ if(MODE==="guest"&&(NET.optimistic||NET.pendingAck)){waitFeedback(el);return;}
  if(cardTapInvalid(card)){
   var nowE=Date.now();
   if(nowE-lastErrorAt<170)return; /* rapid re-taps: one Error, no buzz spam */
@@ -3947,12 +4007,12 @@ function onCardTap(card,el){
  if(MODE==="guest"){
   /* optimistic: card flies at once even on a slow line; the host
      snapshot confirms it (or restores the hand if rejected) */
-  NET.optimistic={cardId:card.id,at:Date.now()};
+  NET.optimistic={cardId:card.id,at:Date.now()};NET.lastOpt={id:card.id,at:Date.now()};
   var fromR=el?rectOf(el):(handCardEl(card.id)?rectOf(handCardEl(card.id)):null);
   G.hands[0]=G.hands[0].filter(function(c){return c.id!==card.id;});
   G.discard.push(card);if(card.color)G.currentColour=card.color;
-  G.busy=true;render();
-  flyCard(fromR,card,discardRect(),null,{dur:520,trailSteps:4});
+  G.busy=true;hideDiscardForFly(card);render();
+  flyCard(fromR,card,discardRect(),function(){showDiscardAfterFly(card);},{dur:520,trailSteps:4});
   sfx(isPower(card)||isWild(card)?"power":"play");
   sendIntent({action:"play",cardId:card.id});
   return;
@@ -3971,7 +4031,7 @@ function shake(el){el.classList.remove("shake");void el.offsetWidth;el.classList
 var TAP=null;          /* in-progress pointer: {id,el,kind,x,y,t,fired} */
 var lastFired={el:null,t:0,x:0,y:0};
 function tapBusy(){
- if(TAP&&performance.now()-TAP.t>4000)TAP=null; /* lost pointerup safety */
+ if(TAP&&performance.now()-TAP.t>1600)TAP=null; /* lost pointerup safety */
  return !!TAP;
 }
 function fireTap(el,x,y){
@@ -3996,15 +4056,17 @@ function clearTap(){
    button looked dead. Same spot + same moment = same tap.
    Keyboard clicks (detail 0, no handled pointer) pass untouched. */
 document.addEventListener("click",function(e){
+ var otherBtn=e.target.closest?e.target.closest("button"):null;
  if(e.isTrusted&&e.detail>0&&lastFired.el&&
-    performance.now()-lastFired.t<800&&
+    performance.now()-lastFired.t<400&&
+    !(otherBtn&&otherBtn!==lastFired.el)&&
     (e.target===lastFired.el||lastFired.el.contains(e.target)||
-     Math.hypot(e.clientX-lastFired.x,e.clientY-lastFired.y)<56)){
+     Math.hypot(e.clientX-lastFired.x,e.clientY-lastFired.y)<44)){
   e.preventDefault();e.stopPropagation();lastFired.el=null;
  }
 },true);
-var INSTANT_SEL="#hud button,#playerZone button,#drawPile,.colourBtn,"+
- ".emojiGrid button,.quickChip,#lobbyEmojiBtn,#resultEmojiBtn,"+
+var INSTANT_SEL="#hud button,#playerZone button,#drawPile,.colourBtn,.swapBtn,"+
+ ".emojiGrid button,.quickChip,#lobbyEmojiBtn,#resultEmojiBtn,#chatSendBtn,"+
  "#lobbyChatBtn,#resultChatBtn,.panelClose";
 document.addEventListener("pointerdown",function(e){
  if(e.button!=null&&e.button!==0)return;
@@ -4205,6 +4267,15 @@ function botPlayCard(player,card){
   playCard(player,card,fromRect||seatAnchorRect(player));
  });
 }
+var FLY_DISCARD=null;
+function hideDiscardForFly(card){
+ if(!card)return;
+ FLY_DISCARD={id:card.id,at:Date.now()};
+ setTimeout(function(){showDiscardAfterFly(card);},1400); /* never stuck hidden */
+}
+function showDiscardAfterFly(card){
+ if(FLY_DISCARD&&(!card||FLY_DISCARD.id===card.id)){FLY_DISCARD=null;if(G)render();}
+}
 function playCard(player,card,fromRect){
  G.busy=true;clearTurnTimer();
  var hand=G.hands[player];
@@ -4215,10 +4286,12 @@ function playCard(player,card,fromRect){
  if(card.color)G.currentColour=card.color;
  G.drewId=null;G.extraPlay=false;G.lastPlayer=player;G.landPop=true;
  sfx(isPower(card)||isWild(card)?"power":"play");
+ hideDiscardForFly(card);
  render();
  if(MODE==="host")broadcast({t:"event",ev:{kind:"play",seat:player,card:card}});
  var to=discardRect();
  flyCard(fromRect||fanAnchorRect(seatToView(player)),card,to,function(){
+  showDiscardAfterFly(card);
   playFxForCard(card,player);
   G.landPop=false;
   afterPlay(player,card);
@@ -4896,8 +4969,9 @@ function hostUnoReceived(seat){
 }
 /* ================= Draw / pass ================= */
 function playerDraw(){
- if(!G||G.over||G.busy||G.paused||G.turn!==0)return;
- if(MODE==="guest"&&(NET.optimistic||NET.pendingAck))return;
+ if(!G||G.over||G.paused)return;
+ if(G.busy||G.turn!==0){waitFeedback($("drawPile"));return;}
+ if(MODE==="guest"&&(NET.optimistic||NET.pendingAck)){waitFeedback($("drawPile"));return;}
  if(G.drewId!=null&&!G.stack)return;
  /* Both modes: playing a power card is entirely the player's choice.
     Facing a stack, tap the draw pile to accept the penalty instead of
@@ -5015,8 +5089,9 @@ function acceptBombPenalty(player){
   streamMs(amount)+BOT_PACE.beat);
 }
 function playerPass(){
- if(!G||G.over||G.busy||G.paused||G.turn!==0)return;
- if(MODE==="guest"&&(NET.optimistic||NET.pendingAck))return;
+ if(!G||G.over||G.paused)return;
+ if(G.busy||G.turn!==0){waitFeedback($("passBtn"));return;}
+ if(MODE==="guest"&&(NET.optimistic||NET.pendingAck)){waitFeedback($("passBtn"));return;}
  if(G.drewId==null&&!G.extraPlay)return;
  if(G.stack||G.bombPending)return; /* pass keeps a drawn card; it never dodges a penalty */
  if(MODE==="guest"){sendIntent({action:"pass"});G.busy=true;
@@ -5738,19 +5813,19 @@ function startNetHeartbeat(){
    /* my move went out but nothing came back: resend the SAME intent
       (same id — the host ignores duplicates) instead of losing it */
    var ack=NET.pendingAck;
-   if(ack&&now-ack.at>6000){
-    if(ack.tries>=3){NET.pendingAck=null;
+   if(ack&&now-ack.at>2500){
+    if(ack.tries>=2){NET.pendingAck=null;
      if(G&&G.busy&&G.turn===0)sendIntent({action:"sync"});}
     else{ack.tries++;ack.at=now;
      if(NET.conn&&NET.conn.open){try{NET.conn.send(ack.obj);}catch(e){queueIntent(ack.obj);}}
      else queueIntent(ack.obj);
      updateNetChip();}
    }
-   if(NET.optimistic&&now-NET.optimistic.at>9000){
+   if(NET.optimistic&&now-NET.optimistic.at>4500){
     NET.optimistic=null; /* host truth wins: ask for a fresh snapshot */
     sendIntent({action:"sync"});
    }
-   if(G&&G.busy&&G.turn===0&&now-(NET.lastMsgAt||0)>9000&&now-NET.lastSyncAt>9000){
+   if(G&&G.busy&&G.turn===0&&now-(NET.lastMsgAt||0)>4000&&now-NET.lastSyncAt>4000){
     NET.lastSyncAt=now;
     sendIntent({action:"sync"});
    }
@@ -5927,6 +6002,7 @@ function applySnapshot(snap){
     !snap.myHand.some(function(c){return c.id===NET.optimistic.cardId;})){
   NET.optimistic=null; /* host confirmed the move */
  }
+ if(snap.turnSeat===MY_SEAT&&!snap.busy){NET.pendingAck=null;NET.optimistic=null;}
  MODE="guest";
  var hands=[],scores=[],wins=[],shields=[],active=[],players=[];
  NET.roomSize=snap.active.length;PLAYER_COUNT=NET.roomSize;
@@ -5950,7 +6026,12 @@ function applySnapshot(snap){
   target:seatToView(snap.stack.target),from:seatToView(snap.stack.from)};
  if(snap.scoreTarget!=null)SETTINGS.scoreTarget=snap.scoreTarget;
  var discard=[];
- for(var i=0;i<snap.discardCount-1;i++)discard.push(snap.top);
+ /* earlier pile cards are unknown to the guest: placeholders, NOT
+    copies of the top card (copies made the played card show twice) */
+ for(var i=0;i<snap.discardCount-1;i++)discard.push({type:"back",id:-3,color:null});
+ var prevTop=G&&G.discard&&G.discard[G.discard.length-1];
+ if(snap.discardCount>=2&&prevTop&&prevTop.id!==snap.top.id&&prevTop.type!=="back")
+  discard[snap.discardCount-2]=prevTop;
  discard.push(snap.top);
  var wasUno=G&&G.unoPending;
  var prevColour=G?G.currentColour:null;
@@ -5991,13 +6072,16 @@ function guestEvent(ev){
  if(ev.kind==="lift"){
   liftPreview(seatToView(ev.seat),ev.card,null);
  }else if(ev.kind==="play"){
-  if(ev.seat===MY_SEAT&&NET.optimistic&&ev.card&&ev.card.id===NET.optimistic.cardId){
+  if(ev.seat===MY_SEAT&&ev.card&&
+     ((NET.optimistic&&ev.card.id===NET.optimistic.cardId)||
+      (NET.lastOpt&&ev.card.id===NET.lastOpt.id&&Date.now()-NET.lastOpt.at<6000))){
    NET.optimistic=null;return; /* already flew optimistically on tap */
   }
   var v=seatToView(ev.seat);
   var fromR=liftPreviewEl?rectOf(liftPreviewEl):viewAnchorRect(v);
   removeLiftPreview();
-  flyCard(fromR,ev.card,discardRect(),function(){playFxForCard(ev.card,ev.seat);},
+  hideDiscardForFly(ev.card);if(G)render();
+  flyCard(fromR,ev.card,discardRect(),function(){showDiscardAfterFly(ev.card);playFxForCard(ev.card,ev.seat);},
    {dur:PLAYERS[v]&&PLAYERS[v].ai?BOT_PACE.fly:520,trailSteps:4});
   sfx(isPower(ev.card)||isWild(ev.card)?"power":"play");
  }else if(ev.kind==="drawReveal"||ev.kind==="handReveal"){
@@ -6633,6 +6717,9 @@ function hostStartGame(){
  hideAllOverlays();
  runCountdown(function(){startRound();});
 }
+function ackIntent(seat,data,ok){
+ if(data&&data._id)sendToSeat(seat,{t:"ack",id:data._id,ok:!!ok,action:data.action});
+}
 function hostIntent(seat,data){
  if(data.action==="leave"){
   if(seat!=null&&NET.seats[seat]&&NET.seats[seat].human&&NET.seats[seat].connected)
@@ -6668,8 +6755,9 @@ function hostIntent(seat,data){
    if((pc.kind==="colour"||pc.kind==="roulette")&&COLOURS.indexOf(data.value)>=0)pc.cb(data.value);
    else if(pc.kind==="target"&&Number.isInteger(data.value)&&data.value!==seat&&isAlive(data.value))pc.cb(data.value);
    else if(pc.kind==="discard"&&G.hands[seat].some(function(c){return c.id===data.value;}))pc.cb(data.value);
-   else{pendingChoice=pc;} /* invalid: keep waiting */
-  }
+   else{pendingChoice=pc;ackIntent(seat,data,false);return;} /* invalid: keep waiting */
+   ackIntent(seat,data,true);
+  }else ackIntent(seat,data,false);
   return;
  }
  if(G.over||G.busy||G.turn!==seat){
@@ -6686,25 +6774,25 @@ function hostIntent(seat,data){
    setTimeout(function(){
     if(NET.queuedIntent&&NET.queuedIntent[seat]===data)hostIntent(seat,data);
    },450);
-  }else sendStateToSeat(seat);
+  }else{ackIntent(seat,data,false);sendStateToSeat(seat);}
   return;
  }
  if(NET.queuedIntent)delete NET.queuedIntent[seat];
  if(data.action==="play"){
   var card=null;
   G.hands[seat].forEach(function(c){if(c.id===data.cardId)card=c;});
-  if(card&&canPlay(card))playCard(seat,card,seatAnchorRect(seat));
-  else sendStateToSeat(seat); /* rejected: force truth back to them */
+  if(card&&canPlay(card)){ackIntent(seat,data,true);playCard(seat,card,seatAnchorRect(seat));}
+  else{ackIntent(seat,data,false);sendStateToSeat(seat);} /* rejected: force truth back */
  }else if(data.action==="draw"){
   /* guest choice is free in both modes: voluntary draw with a playable
      card in hand, or tap-to-accept a stack penalty instead of stacking */
-  if(G.drewId!=null&&!G.stack)sendStateToSeat(seat);
-  else doDraw(seat);
+  if(G.drewId!=null&&!G.stack){ackIntent(seat,data,false);sendStateToSeat(seat);}
+  else{ackIntent(seat,data,true);doDraw(seat);}
  }else if(data.action==="pass"){
   if((G.drewId!=null||G.extraPlay)&&!G.stack&&!G.bombPending){
-   G.drewId=null;G.extraPlay=false;
+   G.drewId=null;G.extraPlay=false;ackIntent(seat,data,true);
    beginTurn(nextIdx(seat,1));
-  }else sendStateToSeat(seat);
+  }else{ackIntent(seat,data,false);sendStateToSeat(seat);}
  }
 }
 /* "uno-ab12", "AB12", " uno - ab12 " all mean the same room */
@@ -6951,6 +7039,17 @@ function guestData(data,code,source,conn){
  if(!data)return;
  NET.lastMsgAt=Date.now();NET.lastHostHb=Date.now();
  if(data.t==="pong")return;
+ if(data.t==="ack"){
+  if(NET.pendingAck&&NET.pendingAck.obj&&NET.pendingAck.obj._id===data.id)
+   NET.pendingAck=null;
+  if(!data.ok){
+   /* host rejected my optimistic move: restore host truth at once */
+   NET.optimistic=null;FLY_DISCARD=null;
+   if(G){G.busy=false;}
+   sendIntent({action:"sync"});
+  }
+  return;
+ }
  if(data.t==="state"||data.t==="event"||data.t==="lobby"||
     data.t==="choose"||data.t==="unoPrompt"||data.t==="welcome")
   NET.pendingAck=null;
