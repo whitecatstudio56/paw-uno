@@ -1827,6 +1827,23 @@ body.touching #hand.myTurnWave .card,
  .lobbyCodeRow .bigBtn{min-height:42px;height:42px}
  #lobbyStatus{font-size:12px;margin:2px 0}
 }
+/* ===== Round 8 smooth pass: fewer always-on layers on phone =====
+   Premium look + moments unchanged; idle loops that repaint/recomposite
+   every frame on lite are trimmed to the ones players actually watch
+   (active cat, my hand wave, draw pile, UNO pulse). Paint-property
+   transitions (filter/box-shadow/background) become transform-only. */
+body.perf-lite .opp:not(.active) .ava>svg{animation:none}
+body.perf-lite .menuCast .cast .ava>svg,body.perf-lite .menuCast .cast .ava>svg .eye{animation:none}
+body.perf-lite #resultOv.on::before{animation:none}
+body.perf-lite .badgeCard.unlocked .bic{animation:none}
+body.perf-lite #drawPile{transition:transform .16s cubic-bezier(.2,1.6,.4,1)}
+body.perf-lite button{transition:transform .09s ease-out}
+body.perf-lite #unoBtn{transition:transform .08s ease-out,background .18s,border-color .18s,color .18s}
+body.perf-lite .txtIn{transition:transform .16s ease-out,border-color .15s}
+body.perf-lite .emojiGrid button{transition:transform .1s ease-out}
+body.perf-lite .opp,body.perf-lite #me{contain:layout style}
+body.perf-min .menuCards .card,body.perf-min .menuCast .cast{animation:none}
+@media (prefers-reduced-motion:reduce){body.perf-lite .opp .ava>svg{animation:none}}
 </style>
 </head>
 <body>
@@ -2474,22 +2491,22 @@ function perfApply(){
    sum=0;n=0;jank=0;big=0;winStart=now;requestAnimationFrame(tick);return;
   }
   sum+=d;n++;if(d>25)jank++;if(d>50)big++;
-  if(now-winStart<850||n<14){requestAnimationFrame(tick);return;}
+  if(now-winStart<650||n<12){requestAnimationFrame(tick);return;}
   var avg=sum/n,jr=jank/n;
   PERF.avg=avg;PERF.jank=jr;
   sum=0;n=0;jank=0;winStart=now;
   var dropped=false;
-  if((avg>19.5||jr>0.16||big>=3)&&PERF.tier<2){
+  if((avg>18.5||jr>0.12||big>=3)&&PERF.tier<2){
    PERF.tier++;PERF.good=0;perfApply();dropped=true;
    PERF.ignoreUntil=now+900; /* let the repaint settle before judging */
   }else if(avg<17&&jr<0.05&&PERF.tier>PERF.base){
-   if(++PERF.good>=6){PERF.tier--;PERF.good=0;perfApply();PERF.ignoreUntil=now+900;}
+   if(++PERF.good>=8){PERF.tier--;PERF.good=0;perfApply();PERF.ignoreUntil=now+900;}
   }else PERF.good=0;
   big=0;
   /* burst sampling: judge ~0.85s of frames, then rest - no per-frame
      JS while idle; rest longer once already at the cheapest tier */
   sampling=false;
-  setTimeout(startSample,dropped?700:(PERF.tier>=2?4200:1700));
+  setTimeout(startSample,dropped?500:(PERF.tier>=2?4200:1200));
  }
  function startSample(){
   if(sampling)return;sampling=true;
@@ -2663,7 +2680,12 @@ function isAISeat(seat){
 var $=function(id){return document.getElementById(id);};
 var prevCounts=[];
 /* opponent anchor points (view order = turn order) as [left%, top] */
+var OPP_POS_CACHE={};
 function oppPositions(n){
+ if(OPP_POS_CACHE[n])return OPP_POS_CACHE[n];
+ var pos=oppPositionsRaw(n);OPP_POS_CACHE[n]=pos;return pos;
+}
+function oppPositionsRaw(n){
  if(n<=2)return [[50,"4px"]];
  if(n===3)return [[18,"10%"],[82,"10%"]];
  if(n===4)return [[15,"32%"],[50,"4px"],[85,"32%"]];
@@ -2731,7 +2753,7 @@ function render(){
   $("exitBtn").setAttribute("aria-label",t("exitTitle"));}
  /* opponents: build seats once per table shape, update in place */
  var total=G.active.length,positions=oppPositions(total),oppsEl=$("opps");
- var oppKey=total+"|"+PLAYERS.map(function(p){return (p&&p.kind)||"";}).join(",");
+ var oppKey=total+"|";for(var pk=0;pk<PLAYERS.length;pk++)oppKey+=((PLAYERS[pk]&&PLAYERS[pk].kind)||"")+",";
  if(R.oppKey!==oppKey){
   R.oppKey=oppKey;R.oppRefs={};oppsEl.innerHTML="";
   for(var bv=1;bv<total;bv++){
@@ -2825,7 +2847,7 @@ function render(){
  if(handEl.children.length!==handN)membership=true;
  else for(var mi=0;mi<handN;mi++)if(!R.handEls[hand[mi].id]){membership=true;break;}
  var doFlip=membership&&!G.justDealt&&!skipFlip&&SETTINGS.anim==="full"&&
-  !animReduced()&&!perfMin()&&handN<=14;
+  !animReduced()&&!perfMin()&&handN<=(perfLite()?10:14);
  var prevLefts=null;
  if(doFlip){
   prevLefts={};
@@ -2949,20 +2971,20 @@ function showBanner(bn,ms,big){
  if(MODE==="host")broadcast({t:"banner",bn:bn,ms:ms||1050,big:!!big});
 }
 /* ================= FX ================= */
+var liveParticles=0,liveConfetti=0;
 function burst(x,y,colours,count){
  count=(SETTINGS.anim==="reduced"||perfMin())?0:Math.min(count||14,perfLite()?5:14);
- var live=document.querySelectorAll(".particle").length;
- count=Math.max(0,Math.min(count,(perfLite()?18:56)-live));
+ count=Math.max(0,Math.min(count,(perfLite()?14:56)-liveParticles));
  for(var i=0;i<count;i++){
   var p=document.createElement("div");p.className="particle";
   var s=5+Math.random()*7;
   p.style.cssText="left:"+x+"px;top:"+y+"px;width:"+s+"px;height:"+s+"px;background:"+colours[i%colours.length];
-  document.body.appendChild(p);
+  document.body.appendChild(p);liveParticles++;
   var ang=Math.random()*Math.PI*2,dist=45+Math.random()*80;
   p.animate([
    {transform:"translate(-50%,-50%) scale(1)",opacity:1},
    {transform:"translate("+(Math.cos(ang)*dist-s/2)+"px,"+(Math.sin(ang)*dist-34)+"px) scale(.2)",opacity:0}
-  ],{duration:520+Math.random()*280,easing:"cubic-bezier(.2,.8,.4,1)"}).onfinish=(function(el){return function(){el.remove();};})(p);
+  ],{duration:520+Math.random()*280,easing:"cubic-bezier(.2,.8,.4,1)"}).onfinish=(function(el){return function(){el.remove();liveParticles=Math.max(0,liveParticles-1);};})(p);
  }
 }
 function ringFx(x,y,color,size){
@@ -3001,19 +3023,19 @@ function snowFx(x,y){
 }
 function confetti(){
  if(SETTINGS.anim==="reduced")return;
- if(document.querySelectorAll(".confetti").length>72)return;
+ if(liveConfetti>56)return;
  var colours=["#ffd34d","#ff8fab","#7dd3fc","#7bf1a8","#e63946","#f4b400","#a78bfa"];
- var confN=perfMin()?14:(perfLite()?18:38);
+ var confN=perfMin()?12:(perfLite()?16:38);
  for(var i=0;i<confN;i++){
   var c=document.createElement("div");c.className="confetti";
   var s=6+Math.random()*7;
   var shape=i%3;
   c.style.cssText="left:"+(Math.random()*100)+"vw;width:"+(shape===2?s*.38:s)+"px;height:"+(shape===2?s*1.9:s*.55)+"px;background:"+colours[i%colours.length]+(shape===1?";border-radius:50%":"");
-  document.body.appendChild(c);
+  document.body.appendChild(c);liveConfetti++;
   c.animate([
    {transform:"translateY(0) rotate(0deg)",opacity:1},
    {transform:"translateY(105dvh) rotate("+(540+Math.random()*540)+"deg)",opacity:.85}
-  ],{duration:1900+Math.random()*1400,delay:Math.random()*450,easing:"cubic-bezier(.2,.6,.5,1)"}).onfinish=(function(el){return function(){el.remove();};})(c);
+  ],{duration:1900+Math.random()*1400,delay:Math.random()*450,easing:"cubic-bezier(.2,.6,.5,1)"}).onfinish=(function(el){return function(){el.remove();liveConfetti=Math.max(0,liveConfetti-1);};})(c);
  }
 }
 /* ===== Premium card-flight engine: arc + 3D flip + shine + sparkle trail ===== */
@@ -3102,7 +3124,7 @@ function flyCard(fromRect,card,toRect,done,opts){
     {transform:"translateX(135%) skewX(-12deg)"}
    ],{duration:dur*.52,delay:dur*.46,easing:"ease-out",fill:"both"});
   }
- }else if(card&&!perfMin()){
+ }else if(card&&!perfLite()){
   var shine2=document.createElement("div");shine2.className="flyShine";
   back.appendChild(shine2);
   shine2.animate([
@@ -3157,7 +3179,7 @@ function flyCard(fromRect,card,toRect,done,opts){
  if(flip)setTimeout(function(){sfx("flip");},dur*.34);
  var trailTimers=[];
  if(!reduced&&!perfMin()&&opts.trail!==false&&dur>=400){
-  var steps=Math.min(opts.trailSteps||4,perfLite()?2:4);
+  var steps=Math.min(opts.trailSteps||4,perfLite()?1:4);
   for(var ti=1;ti<=steps;ti++)(function(k){
    trailTimers.push(setTimeout(function(){
     var t=k/(steps+1),q=pt(t);
@@ -3537,6 +3559,7 @@ function turnTravelFx(fromView,toView){
 /* idle sparkle: draw pile twinkles now and then while waiting */
 setInterval(function(){
  if(document.hidden||!G||G.over||G.justDealt||animReduced()||perfMin())return;
+ if(perfLite()&&Math.random()<.5)return; /* phone: twinkle half as often */
  if(fxBusyCount>0||document.querySelector(".overlay.on"))return;
  var r=drawPileRect();if(!r||!r.width)return;
  sparkleAt(r.left+8+Math.random()*(r.width-16),r.top+2+Math.random()*16,true);
