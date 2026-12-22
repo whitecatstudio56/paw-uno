@@ -3955,7 +3955,15 @@ function requestChoice(seat,kind,cb){
   broadcastState();
  }
 }
+function closeSocialPanels(){
+ /* a picker/exit dialog must never sit under an open chat/emoji panel */
+ ["emojiPanel","chatPanel"].forEach(function(id){
+  var panel=$(id);if(panel)panel.classList.remove("on","warm");
+ });
+ var ci=$("chatIn");if(ci&&document.activeElement===ci)ci.blur();
+}
 function openColourPicker(cb,titleKey){
+ closeSocialPanels();
  $("colourTitle").textContent=t(titleKey||"chooseColour");
  var grid=$("colourGrid");grid.innerHTML="";
  COLOURS.forEach(function(c){
@@ -3970,6 +3978,7 @@ function openColourPicker(cb,titleKey){
  $("colourOv").className="overlay on";
 }
 function openTargetPicker(mySeat,cb){
+ closeSocialPanels();
  $("targetTitle").textContent=t("chooseTarget");
  $("targetSub").textContent=t("targetSub");
  var grid=$("targetGrid");grid.innerHTML="";
@@ -3988,6 +3997,7 @@ function openTargetPicker(mySeat,cb){
  $("targetOv").className="overlay on";
 }
 function openDiscardPicker(seat,cb){
+ closeSocialPanels();
  $("discardTitle").textContent=t("chooseDiscard");
  $("discardSub").textContent=t("discardSub");
  var row=$("discardRow");row.innerHTML="";
@@ -6407,6 +6417,7 @@ function renderExitConfirm(){
 function openExitConfirm(){
  if(exitBusy)return;
  if($("menuOv").classList.contains("on")&&!$("lobbyOv").classList.contains("on"))return;
+ closeSocialPanels();
  exitWasPaused=!!(G&&G.paused);
  if(MODE==="solo"&&G&&!G.over)G.paused=true;
  renderExitConfirm();
