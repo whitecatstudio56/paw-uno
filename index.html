@@ -2446,22 +2446,23 @@ var MODE="solo";          /* solo | host | guest */
 var PLAYER_COUNT=2;       /* chosen total players, 2-6, default 2, remembered in-session */
 var GAME_MODE="classic";  /* classic (default) | mercy — fresh load always starts Classic */
 var SETTINGS={difficulty:"normal",timer:0,scoreTarget:0,music:false,vibrate:true,anim:"full",theme:"classic",back:"paw"};
-/* Human-like bot pace (round 5): bots visibly think before acting, with
-   varied (never robotic-uniform) delays, and a readable pause after each
-   card lands so players can follow. Think 1.2-2.2s, after-card pause
-   0.75-1.05s. Getters re-roll on every read, so every bot turn differs.
-   Human input stays instant; bot choices/difficulty unchanged. */
+/* Human-like bot pace (round 5, trimmed a little in round 9): bots
+   visibly think before acting, with varied (never robotic-uniform)
+   delays, and a readable pause after each card lands so players can
+   follow. Think 0.9-1.6s, after-card pause 0.55-0.8s. Getters re-roll
+   on every read, so every bot turn differs. Human input stays instant;
+   bot choices/difficulty unchanged. */
 function botDelay(min,max){ /* triangular: mostly mid-range, sometimes quick/slow */
  return Math.round(min+(max-min)*((Math.random()+Math.random())/2));
 }
 var BOT_PACE={lift:380,fly:620};
 Object.defineProperties(BOT_PACE,{
- think:{get:function(){return botDelay(1200,2200);}},
- thinkExtra:{get:function(){return botDelay(900,1600);}},
- after:{get:function(){return botDelay(750,1050);}},
- beat:{get:function(){return botDelay(550,850);}},
- drawGap:{get:function(){return botDelay(520,820);}},
- choose:{get:function(){return botDelay(850,1400);}}
+ think:{get:function(){return botDelay(900,1600);}},
+ thinkExtra:{get:function(){return botDelay(700,1250);}},
+ after:{get:function(){return botDelay(550,800);}},
+ beat:{get:function(){return botDelay(450,700);}},
+ drawGap:{get:function(){return botDelay(420,680);}},
+ choose:{get:function(){return botDelay(700,1150);}}
 });
 /* ===== Adaptive performance tiers (invisible; no quality setting) =====
    tier 0 full (desktop) · 1 lite (phone/touch/small by default) · 2 min.
@@ -4713,7 +4714,7 @@ function finishTurn(player,next){
     showBanner({raw:"😅",k:"unoForgot",v:{nameSeat:player}},1400);
     sfx("bad");
     later(function(){beginTurn(next);},Math.max(1100,fxWait(BOT_PACE.beat)));
-   },botDelay(1200,1800));
+   },botDelay(1000,1500));
    return;
   }
   later(function(){
@@ -4723,7 +4724,7 @@ function finishTurn(player,next){
    setMsgObj({k:"unoCall",v:{nameSeat:player}});
    sfx("uno");aiReact(player,"uno",0.6);
    later(function(){beginTurn(next);},Math.max(BOT_PACE.after,fxWait(BOT_PACE.beat)));
-  },botDelay(500,950));
+  },botDelay(420,800));
   return;
  }
  /* readable pause: bot effect/banner/stream fully resolves before next turn glow */
@@ -5050,8 +5051,8 @@ function aiTurn(player){
   }
   if(willStack){
    var sc=SETTINGS.difficulty==="easy"?valid[Math.floor(Math.random()*valid.length)]:valid[0];
-   later(function(){botPlayCard(player,sc);},botDelay(450,900));
-  }else later(function(){G.thinkView=-1;acceptStackPenalty(player);},botDelay(600,1100));
+   later(function(){botPlayCard(player,sc);},botDelay(380,750));
+  }else later(function(){G.thinkView=-1;acceptStackPenalty(player);},botDelay(500,900));
   return;
  }
  if(G.bombPending&&G.bombPending.target===player){
@@ -5060,9 +5061,9 @@ function aiTurn(player){
   });
   if(resp.length&&Math.random()<0.88){
    var rc=resp.filter(function(c){return c.type==="bomb";})[0]||resp[0];
-   later(function(){botPlayCard(player,rc);},botDelay(450,900));
+   later(function(){botPlayCard(player,rc);},botDelay(380,750));
   }else{
-   later(function(){G.thinkView=-1;acceptBombPenalty(player);},botDelay(600,1100));
+   later(function(){G.thinkView=-1;acceptBombPenalty(player);},botDelay(500,900));
   }
   return;
  }
@@ -5070,14 +5071,14 @@ function aiTurn(player){
  if(options.length===0){
   if(G.extraPlay){
    G.extraPlay=false;
-   later(function(){beginTurn(nextIdx(player,1));},botDelay(700,1150));
+   later(function(){beginTurn(nextIdx(player,1));},botDelay(580,950));
    return;
   }
   later(function(){
    G.thinkView=-1;
    var dp=$("drawPile");dp.classList.remove("pilePulse");void dp.offsetWidth;dp.classList.add("pilePulse");
    doDraw(player);
-  },botDelay(500,950));
+  },botDelay(420,800));
   return;
  }
  var card=aiChoose(player,options);
